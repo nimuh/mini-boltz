@@ -5,6 +5,7 @@ import biotite.structure.info as info
 import biotite.structure.io.pdbx as pdbx
 from rdkit import Chem
 from scipy.spatial.transform import Rotation
+import torch
 
 
 PT = Chem.GetPeriodicTable()
@@ -44,6 +45,7 @@ def get_sample(pdb_id: str, lig_code: str):
     cif_path = rcsb.fetch(pdb_ids=pdb_id, format="cif", target_path="./data")
     cif_file = pdbx.CIFFile.read(cif_path)
     atoms = pdbx.get_structure(cif_file, model=1)
+    atoms.bonds = struc.connect_via_residue_names(atoms)
     atoms = atoms[(atoms.element != "H") & (atoms.res_name != "HOH")]
 
     # extract proteins and ligand separately
@@ -81,30 +83,67 @@ def get_sample(pdb_id: str, lig_code: str):
         tok_id += 1
         cur_uid += 1
 
-    # TODO
     # process ligand here
-    # lig_tok_start = tok_id
-    # textbook_lig = info.residue(lig_code)
-    # textbook_lig_map = {n: c for n, c in zip(textbook_lig.atom_name, textbook_lig.coord)}
+    lig_tok_start = tok_id
+    textbook_lig = info.residue(lig_code)
+    textbook_lig_map = {n: c for n, c in zip(textbook_lig.atom_name, textbook_lig.coord)}
 
-    # coords.append(ligand.coord.astype(np.float32))
+    coords.append(ligand.coord.astype(np.float32))
+    rot_ref_pos_lig = rand_rot_center(np.array([textbook_lig_map[a] for a in ligand.atom_name]))
+    ref_pos.append(rot_ref_pos_lig)
+    elem.extend([PT.GetAtomicNumber(e) for e in ligand.element])
+    uid.extend([cur_uid] * len(ligand))
+
+    for _ in range(len(ligand)):
+        atom_to_tok.append(tok_id)
+        tok_res.append(RES_TO_ID["UNK"])
+        tok_chain.append(1)
+        tok_id += 1
+
+    bonds = torch.zeros(tok_id, tok_id)
+    for a1, a2, bond_type in ligand.bonds.as_array():
+        atom_idx_1, atom_idx_2 = lig_tok_start + a1, lig_tok_start + a2
+        bonds[atom_idx_1, atom_idx_2] = bonds[atom_idx_2, atom_idx_1] = 1.0
+
+    true_coords = torch.from_numpy(np.concatenate(coords, axis=0))
+    true_coords = true_coords - true_coords.mean(dim=0, keepdim=True)
+
+    ref_pos = torch.from_numpy(np.concatenate(ref_pos, axis=0))
+    assert ref_pos.size() == (len(atoms), 3)
+
+    ref_element = torch.tensor(elem, dtype=torch.long)
+    assert ref_element.size() == (len(atoms),)
+
+    ref_space_uid = torch.tensor(uid, dtype=torch.long)
+    assert ref_space_uid.size() == (len(atoms),)
+
+    atom_to_token = torch.tensor(atom_to_tok, dtype=torch.long)
+    assert atom_to_token.size() == (len(atoms),)
+
+    assert true_coords.size() == (len(atoms), 3)
+
+    res_type = torch.tensor(tok_res, dtype=torch.long)
+    assert res_type.size() == (tok_id,)
+
+    chain_id = torch.tensor(tok_chain, dtype=torch.long)
+    assert chain_id.size() == (tok_id,)
+
+    assert bonds.size() == (tok_id, tok_id)
 
 
-    
-    # exit()
-
-        
-
-   
-       
-    #print(f"Total heavy atoms: {len(atoms)}")
-    #print(f"Protein: {struc.get_residue_count(protein)} residues, {len(protein)} atoms")
-    #print(f"Ligand (BTN): {len(ligand)} heavy atoms -> {ligand.atom_name[:8]}")
-
-
-
+    return {
+        "ref_pos": ref_pos,
+        "ref_element": ref_element,
+        "ref_space_uid": ref_space_uid,
+        "atom_to_token": atom_to_token,
+        "coords": true_coords,
+        "res_type": res_type,
+        "chain_id": chain_id,
+        "token_bonds": bonds,
+    }
 
 
 
 pdb_id, lig_code = STARTER_COMPLEXES[0]
-get_sample(pdb_id=pdb_id, lig_code=lig_code)
+sample = get_sample(pdb_id=pdb_id, lig_code=lig_code)
+print(sample)
