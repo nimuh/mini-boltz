@@ -143,6 +143,9 @@ def get_sample(pdb_id: str, lig_code: str):
     }
 
 
+# TODO
+# RDKIT QM9 3D conformer loader
+# returns same thing as get_sample 
 
 pdb_id, lig_code = STARTER_COMPLEXES[0]
 sample = get_sample(pdb_id=pdb_id, lig_code=lig_code)
