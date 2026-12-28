@@ -5,6 +5,7 @@ import biotite.structure.info as info
 from rdkit import Chem, RDLogger
 from rdkit.Chem.Scaffolds import MurckoScaffold
 from tqdm import tqdm
+from sklearn.model_selection import train_test_split
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -76,12 +77,40 @@ def ccd_to_smiles_and_scaffold(lig_code: str) -> tuple[str, str] | None:
     return smiles, scaffold
 
 
+def save_proteins_to_fasta(df: pd.DataFrame, path: Path):
+    pdb_ids = list(df['pdb_id'])
+    seqs = list(df['sequence'])
+
+    with open(path, "w") as fasta_file:
+        for i in range(len(pdb_ids)):
+            fasta_file.write(f">{pdb_ids[i]}\n")
+            fasta_file.write(f"{seqs[i]}\n")
+
+    fasta_file.close()
+        
+
+def groupby_scaffold(df):
+    #df = pd.read_json("../../data/biolip/manifest.json")
+    scaffolds = df['scaffold'].unique()
+    train_scaffolds, val_scaffolds = train_test_split(scaffolds, test_size=0.2)
+
+    train_mask = (df['scaffold'].isin(train_scaffolds))
+    val_mask = df['scaffold'].isin(val_scaffolds)
+    train_df = df[train_mask]
+    val_df = df[val_mask]
+
+    return train_df, val_df
+    
+
 
 
 def build_manifest(
         data_path: Path = Path(DATA_PATH),
         exclusion_path: Path = Path("../data/ligand_exclusion.txt"),
         out_path: Path = Path("../data/biolip/manifest.json"),
+        out_train_path: Path = Path("../data/biolip/manifest_train.json"),
+        out_val_path: Path = Path("../data/biolip/manifest_val.json"),
+        out_path_fasta: Path = Path("../data/biolip/protein_seqs.fasta"),
         max_resolution: float = 2.5,
         min_seq_len: int = 50,
         max_seq_len: int = 400,
@@ -110,7 +139,7 @@ def build_manifest(
     )
 
     df = df[mask]
-    df.sort_values("resolution").drop_duplicates(subset=["pdb_id"], keep="first")
+    df = df.sort_values("resolution").drop_duplicates(subset=["pdb_id"], keep="first")
     
     smiles, scaffold = [], []
     for code in tqdm(df.lig_code, desc="Processing ligands"):
@@ -130,17 +159,26 @@ def build_manifest(
     df["smiles"] = smiles
     df["scaffold"] = scaffold
     df = df[df['smiles'] != "None"]
+    df['lig_res_id'] = df['lig_res_id'].str.strip()
     df.to_json(out_path, orient='records', indent=2)
-    
+
+    save_proteins_to_fasta(df, out_path_fasta)
+    train_df, val_df = groupby_scaffold(df)
+
+    train_df.to_json(out_train_path, orient='records', indent=2)
+    val_df.to_json(out_val_path, orient='records', indent=2)
+
     print(
-        f"Saved {len(df)} complexes to {out_path} "
+        f"Saved {len(df)} complexes to {out_path} \n"
+        f"Saved sequences to fasta file {out_path_fasta} \n"
         f"({df['pdb_id'].nunique()} PDBs, {df['lig_code'].nunique()} ligands, "
-        f"{df['scaffold'].nunique()} unique scaffolds)"
+        f"{df['scaffold'].nunique()} unique scaffolds) \n"
+        f"Train split (<= 30%, grouped by ligand scaffold) saved to {out_train_path} \n"
+        f"Val split (<= 30%, grouped by ligand scaffold) saved to {out_val_path} \n"
+
     )
 
-    return df
 
 
-# build manifest
 build_manifest()
 
